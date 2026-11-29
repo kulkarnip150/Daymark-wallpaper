@@ -192,6 +192,33 @@ public sealed class RuntimeDiagnosticsTests : IDisposable
     }
 
     [Theory]
+    [InlineData("2026-12-31", "2027-01-01")]
+    [InlineData("2028-02-28", "2028-02-29")]
+    [InlineData("2028-02-29", "2028-03-01")]
+    [InlineData("2026-10-10", "2026-10-13")]
+    public void MidnightAndMissedDaysInvalidateTheCache(string previous, string current)
+    {
+        var cache = new WallpaperCache(directory);
+        cache.EnsureDirectory();
+        cache.GenerateCurrent(DateOnly.Parse(previous), 960, 540);
+        Assert.False(cache.IsCurrent(DateOnly.Parse(current), 960, 540));
+        cache.GenerateCurrent(DateOnly.Parse(current), 960, 540);
+        Assert.True(cache.IsCurrent(DateOnly.Parse(current), 960, 540));
+    }
+
+    [Fact]
+    public void PreviousLayoutVersionInvalidatesTheCache()
+    {
+        var cache = new WallpaperCache(directory);
+        cache.EnsureDirectory();
+        var date = new DateOnly(2026, 10, 10);
+        cache.GenerateCurrent(date, 960, 540);
+        var metadataPath = Path.Combine(directory, "metadata.json");
+        File.WriteAllText(metadataPath, File.ReadAllText(metadataPath).Replace("\"version\": 4", "\"version\": 2"));
+        Assert.False(cache.IsCurrent(date, 960, 540));
+    }
+
+    [Theory]
     [InlineData("--preview")]
     [InlineData("--date", "2026-12-31")]
     [InlineData("--year", "2028")]

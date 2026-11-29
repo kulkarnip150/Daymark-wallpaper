@@ -6,12 +6,14 @@ using SkiaSharp;
 namespace DaymarkWallpaper;
 
 public readonly record struct DayCell(int DayOfYear, SKRect Bounds, bool IsMonthStart);
+public readonly record struct MonthCell(int Month, SKRect Bounds);
 
 public sealed record WallpaperGeometry(
     SKRect DateCard,
     SKRect GridBounds,
     SKRect ProgressBounds,
     IReadOnlyList<DayCell> Days,
+    IReadOnlyList<MonthCell> Months,
     int Columns);
 
 public readonly record struct WallpaperPalette(
@@ -23,9 +25,15 @@ public readonly record struct WallpaperPalette(
 
 public static class WallpaperLogic
 {
+    private const float GreenHueStart = 55f;
+    private const float GreenHueEnd = 210f;
+
     public static int DaysInYear(int year) => DateTime.IsLeapYear(year) ? 366 : 365;
 
     public static int DayOfYear(DateOnly date) => date.DayOfYear;
+
+    // Include today, matching the filled day blocks and the day-count caption.
+    public static float YearProgress(DateOnly date) => date.DayOfYear / (float)DaysInYear(date.Year);
 
     public static (int Width, int Height) RenderingResolutionForScreen(int width, int height)
     {
@@ -40,10 +48,10 @@ public static class WallpaperLogic
     public static WallpaperPalette PaletteFor(DateOnly date)
     {
         var seed = SHA256.HashData(Encoding.UTF8.GetBytes(date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)));
-        var hue = seed[0] * (360f / 256f);
+        var hue = WithoutGreenHue(seed[0] * (360f / 256f));
         var background = FromHsv(hue, 0.22f + seed[1] / 255f * 0.12f, 0.12f + seed[2] / 255f * 0.055f);
         var highlight = FromHsv(hue, 0.20f + seed[1] / 255f * 0.10f, 0.15f + seed[2] / 255f * 0.055f);
-        var accentHue = (hue + 158f + seed[3] / 255f * 34f) % 360f;
+        var accentHue = WithoutGreenHue((hue + 158f + seed[3] / 255f * 34f) % 360f);
         var accent = FromHsv(accentHue, 0.28f + seed[4] / 255f * 0.14f, 0.80f + seed[5] / 255f * 0.10f);
 
         return new WallpaperPalette(
@@ -88,121 +96,59 @@ public static class WallpaperLogic
             progressTop + progressHeight);
 
         var totalDays = DaysInYear(date.Year);
-        var desiredColumns = Math.Clamp(
-            (int)Math.Round(Math.Sqrt(totalDays * (gridWidth / gridHeight))),
-            12,
-            46);
-        var columns = ChooseColumns(totalDays, desiredColumns, gridWidth / gridHeight);
-        var rows = (int)Math.Ceiling(totalDays / (double)columns);
-        const float gapRatio = 0.42f;
-        const float monthGapRatio = 0.30f;
-
-        var maximumRowMonthGaps = 0;
-        var monthGapsBetweenRows = 0;
-        for (var row = 0; row < rows; row++)
-        {
-            var rowStart = row * columns;
-            var rowEnd = Math.Min(rowStart + columns, totalDays);
-            var rowMonthGaps = 0;
-            for (var index = rowStart; index < rowEnd; index++)
-            {
-                var currentDate = date.AddDays(index - date.DayOfYear + 1);
-                if (currentDate.Day != 1 || index == 0)
-                {
-                    continue;
-                }
-
-                if (index == rowStart)
-                {
-                    monthGapsBetweenRows++;
-                }
-                else
-                {
-                    rowMonthGaps++;
-                }
-            }
-
-            maximumRowMonthGaps = Math.Max(maximumRowMonthGaps, rowMonthGaps);
-        }
-
-        var cellSize = Math.Max(1f, Math.Min(
-            gridWidth / (columns + (columns - 1) * gapRatio + maximumRowMonthGaps * monthGapRatio),
-            gridHeight / (rows + (rows - 1) * gapRatio + monthGapsBetweenRows * monthGapRatio)));
+        const int monthsAcross = 6;
+        const int monthRows = 2;
+        const int weekdays = 7;
+        const int weeks = 6;
+        const double gapRatio = 0.42;
+        const double monthGapRatio = 0.72;
+        var monthWidthRatio = weekdays + (weekdays - 1) * gapRatio;
+        var monthHeightRatio = weeks + (weeks - 1) * gapRatio;
+        var availableWidth = (double)gridBounds.Right - gridBounds.Left;
+        var availableHeight = (double)gridBounds.Bottom - gridBounds.Top;
+        var cellSize = Math.Min(
+            availableWidth / (monthsAcross * monthWidthRatio + (monthsAcross - 1) * monthGapRatio),
+            availableHeight / (monthRows * monthHeightRatio + (monthRows - 1) * monthGapRatio));
         var gap = cellSize * gapRatio;
         var monthGap = cellSize * monthGapRatio;
-        var totalGridHeight = rows * cellSize + (rows - 1) * gap + monthGapsBetweenRows * monthGap;
-        var currentY = gridBounds.MidY - totalGridHeight / 2f;
+        var monthWidth = cellSize * monthWidthRatio;
+        var monthHeight = cellSize * monthHeightRatio;
+        var left = gridBounds.Left + (availableWidth - monthsAcross * monthWidth - (monthsAcross - 1) * monthGap) / 2;
+        var top = gridBounds.Top + (availableHeight - monthRows * monthHeight - (monthRows - 1) * monthGap) / 2;
         var days = new List<DayCell>(totalDays);
+        var months = new List<MonthCell>(12);
 
-        for (var row = 0; row < rows; row++)
+        for (var month = 1; month <= 12; month++)
         {
-            var rowStart = row * columns;
-            var rowEnd = Math.Min(rowStart + columns, totalDays);
-            var rowDate = date.AddDays(rowStart - date.DayOfYear + 1);
-            var rowHasMonthGap = row > 0 && rowDate.Day == 1;
-            if (rowHasMonthGap)
+            var monthLeft = left + (month - 1) % monthsAcross * (monthWidth + monthGap);
+            var monthTop = top + (month - 1) / monthsAcross * (monthHeight + monthGap);
+            months.Add(new MonthCell(month,
+                new SKRect((float)monthLeft, (float)monthTop, (float)(monthLeft + monthWidth), (float)(monthTop + monthHeight))));
+            var first = new DateOnly(date.Year, month, 1);
+            // Monday-first columns; reserve six week rows for every month.
+            var offset = ((int)first.DayOfWeek + 6) % weekdays;
+            for (var day = 1; day <= DateTime.DaysInMonth(date.Year, month); day++)
             {
-                currentY += monthGap;
-            }
-
-            var rowCellCount = rowEnd - rowStart;
-            var rowInnerGaps = 0;
-            for (var index = rowStart + 1; index < rowEnd; index++)
-            {
-                if (date.AddDays(index - date.DayOfYear + 1).Day == 1)
-                {
-                    rowInnerGaps++;
-                }
-            }
-
-            var rowWidth = rowCellCount * cellSize + (rowCellCount - 1) * gap + rowInnerGaps * monthGap;
-            var currentX = centerX - rowWidth / 2f;
-            for (var index = rowStart; index < rowEnd; index++)
-            {
-                var currentDate = date.AddDays(index - date.DayOfYear + 1);
-                var isMonthStart = currentDate.Day == 1 && index > 0;
-                if (index > rowStart && isMonthStart)
-                {
-                    currentX += monthGap;
-                }
-
+                var slot = offset + day - 1;
+                var x = monthLeft + slot % weekdays * (cellSize + gap);
+                var y = monthTop + slot / weekdays * (cellSize + gap);
                 days.Add(new DayCell(
-                    index + 1,
-                    new SKRect(currentX, currentY, currentX + cellSize, currentY + cellSize),
-                    isMonthStart));
-                currentX += cellSize + gap;
+                    first.DayOfYear + day - 1,
+                    new SKRect((float)x, (float)y, (float)(x + cellSize), (float)(y + cellSize)),
+                    day == 1 && month > 1));
             }
-
-            currentY += cellSize + gap;
         }
 
-        return new WallpaperGeometry(dateCard, gridBounds, progressBounds, days, columns);
+        return new WallpaperGeometry(dateCard, gridBounds, progressBounds, days, months, monthsAcross * weekdays);
     }
 
-    private static int ChooseColumns(int totalDays, int desiredColumns, float targetAspect)
+    private static float WithoutGreenHue(float hue)
     {
-        var firstCandidate = Math.Max(12, desiredColumns - 5);
-        var lastCandidate = Math.Min(Math.Min(46, totalDays), desiredColumns + 5);
-        var bestColumns = Math.Min(desiredColumns, totalDays);
-        var bestScore = double.MaxValue;
-
-        for (var candidate = firstCandidate; candidate <= lastCandidate; candidate++)
-        {
-            var rows = (int)Math.Ceiling(totalDays / (double)candidate);
-            var finalRowCount = totalDays - (rows - 1) * candidate;
-            var aspect = candidate / (double)rows;
-            var aspectError = Math.Abs(Math.Log(aspect / targetAspect));
-            var sparseRowPenalty = Math.Max(0d, 0.65d - finalRowCount / (double)candidate) * 1.25d;
-            var score = aspectError + sparseRowPenalty;
-
-            if (score < bestScore)
-            {
-                bestScore = score;
-                bestColumns = candidate;
-            }
-        }
-
-        return bestColumns;
+        var availableRange = 360f - (GreenHueEnd - GreenHueStart);
+        var mappedHue = hue % 360f * (availableRange / 360f);
+        return mappedHue < GreenHueStart
+            ? mappedHue
+            : mappedHue + GreenHueEnd - GreenHueStart;
     }
 
     private static SKColor FromHsv(float hue, float saturation, float value)

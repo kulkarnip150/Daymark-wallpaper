@@ -1,0 +1,81 @@
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory)]
+    [string] $ExecutablePath
+)
+
+$ErrorActionPreference = 'Stop'
+$installer = Join-Path $PSScriptRoot '..\Install-RefreshTask.ps1'
+$sid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+$taskName = "Daymark-wallpaper-$sid"
+if (Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue) {
+    throw "Refusing to overwrite an existing task: $taskName"
+}
+$directory = Join-Path ([System.IO.Path]::GetTempPath()) "Daymark refresh & XML-$([Guid]::NewGuid().ToString('N'))"
+$testExecutable = Join-Path $directory 'Daymark-wallpaper.exe'
+
+function Assert-Equal($Actual, $Expected) {
+    if ($Actual -cne $Expected) {
+        throw "Expected '$Expected', got '$Actual'."
+    }
+}
+
+try {
+    New-Item -ItemType Directory -Path $directory | Out-Null
+    Copy-Item -LiteralPath $ExecutablePath -Destination $testExecutable
+    & $installer -ExecutablePath $testExecutable
+    [xml] $task = Export-ScheduledTask -TaskName $taskName
+    Assert-Equal $task.Task.Triggers.CalendarTrigger.ScheduleByDay.DaysInterval '1'
+    $boundary = [DateTime]::Parse($task.Task.Triggers.CalendarTrigger.StartBoundary)
+    Assert-Equal $boundary.TimeOfDay ([TimeSpan]::Zero)
+    if ($boundary -le [DateTime]::Now) {
+        throw 'The first midnight trigger must be in the future to avoid running during installation.'
+    }
+    Assert-Equal $task.Task.Triggers.LogonTrigger.UserId $sid
+    Assert-Equal $task.Task.Principals.Principal.UserId $sid
+    Assert-Equal $task.Task.Principals.Principal.LogonType 'InteractiveToken'
+    Assert-Equal $task.Task.Principals.Principal.RunLevel 'LeastPrivilege'
+    Assert-Equal $task.Task.Settings.StartWhenAvailable 'true'
+    Assert-Equal $task.Task.Settings.WakeToRun 'false'
+    Assert-Equal $task.Task.Settings.DisallowStartIfOnBatteries 'false'
+    Assert-Equal $task.Task.Settings.StopIfGoingOnBatteries 'false'
+    Assert-Equal $task.Task.Settings.RunOnlyIfNetworkAvailable 'false'
+    Assert-Equal $task.Task.Settings.MultipleInstancesPolicy 'IgnoreNew'
+    Assert-Equal $task.Task.Settings.ExecutionTimeLimit 'PT5M'
+    Assert-Equal $task.Task.Settings.RestartOnFailure.Interval 'PT1M'
+    Assert-Equal $task.Task.Settings.RestartOnFailure.Count '3'
+    Assert-Equal $task.Task.Actions.Exec.Command $testExecutable
+    Assert-Equal $task.Task.Actions.Exec.WorkingDirectory $directory
+    Assert-Equal ([string] $task.Task.Actions.Exec.Arguments) ''
+    [xml] $query = $task.Task.Triggers.EventTrigger.Subscription
+    $xpath = $query.QueryList.Query.Select.InnerText
+    if (-not $xpath.Contains("Microsoft-Windows-Power-Troubleshooter") -or
+        -not $xpath.Contains("EventID=1") -or
+        -not $xpath.Contains("Microsoft-Windows-Kernel-Power") -or
+        -not $xpath.Contains("EventID=107")) {
+        throw 'Missing resume events.'
+    }
+    try {
+        Get-WinEvent -LogName System -FilterXPath $xpath -MaxEvents 1 | Out-Null
+    }
+    catch {
+        # No matching historical event is valid; malformed XPath is not.
+        if ($_.FullyQualifiedErrorId -notlike 'NoMatchingEventsFound*') {
+            throw
+        }
+    }
+    & $installer -ExecutablePath $testExecutable
+    Assert-Equal @(Get-ScheduledTask -TaskName $taskName).Count 1
+    Write-Host 'Refresh task registration, triggers, settings and reinstall passed. Wallpaper was not changed.'
+}
+finally {
+    if (Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue) {
+        & $installer -Remove
+    }
+    if (Test-Path -LiteralPath $testExecutable) {
+        Remove-Item -LiteralPath $testExecutable
+    }
+    if (Test-Path -LiteralPath $directory) {
+        Remove-Item -LiteralPath $directory
+    }
+}

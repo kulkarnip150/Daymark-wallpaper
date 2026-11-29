@@ -15,6 +15,7 @@ public static class WallpaperRenderer
         var canvas = surface.Canvas;
         DrawBackground(canvas, width, height, palette);
         DrawDateCard(canvas, geometry.DateCard, date, palette, height);
+        DrawMonthSeparators(canvas, geometry.Months, palette, geometry.Days[0].Bounds.Width);
         DrawDayGrid(canvas, geometry.Days, date.DayOfYear, palette);
         DrawProgress(canvas, geometry.ProgressBounds, date, palette, height);
 
@@ -48,16 +49,25 @@ public static class WallpaperRenderer
             StrokeWidth = Math.Max(1f, height * 0.0012f),
             IsAntialias = true
         };
-        using var topAccent = new SKPaint
+        using var accentBorder = new SKPaint
         {
             Color = palette.Accent.WithAlpha(105),
+            Style = SKPaintStyle.Stroke,
             StrokeWidth = Math.Max(1f, height * 0.0016f),
             IsAntialias = true
         };
         using var cardFill = new SKPaint { Color = palette.Text.WithAlpha(4), IsAntialias = true };
         canvas.DrawRoundRect(bounds, radius, radius, cardFill);
         canvas.DrawRoundRect(bounds, radius, radius, border);
-        canvas.DrawLine(bounds.Left + bounds.Width * 0.24f, bounds.Top, bounds.Right - bounds.Width * 0.24f, bounds.Top, topAccent);
+        using var outline = CreateDateCardOutline(bounds, radius);
+        using var measure = new SKPathMeasure(outline, false);
+        using var progress = new SKPath();
+        if (!measure.GetSegment(0, measure.Length * WallpaperLogic.YearProgress(date), progress, true))
+        {
+            throw new InvalidOperationException("Unable to measure the date-card progress border.");
+        }
+
+        canvas.DrawPath(progress, accentBorder);
 
         var centerX = bounds.MidX;
         DrawCenteredText(canvas, date.ToString("dd", CultureInfo.InvariantCulture), centerX, bounds.Top + bounds.Height * 0.36f,
@@ -66,6 +76,41 @@ public static class WallpaperRenderer
             palette.MutedText, height * 0.018f, new SKFontStyle(500, 5, SKFontStyleSlant.Upright), bounds.Width * 0.80f);
         DrawCenteredText(canvas, date.ToString("yyyy", CultureInfo.InvariantCulture), centerX, bounds.Top + bounds.Height * 0.84f,
             palette.MutedText.WithAlpha(175), height * 0.016f, SKFontStyle.Normal, bounds.Width * 0.80f);
+    }
+
+    internal static SKPath CreateDateCardOutline(SKRect bounds, float radius)
+    {
+        // Start at top center and travel clockwise around the rounded card.
+        var path = new SKPath();
+        path.MoveTo(bounds.MidX, bounds.Top);
+        path.LineTo(bounds.Right - radius, bounds.Top);
+        path.ArcTo(new SKRect(bounds.Right - 2 * radius, bounds.Top, bounds.Right, bounds.Top + 2 * radius), 270, 90, false);
+        path.LineTo(bounds.Right, bounds.Bottom - radius);
+        path.ArcTo(new SKRect(bounds.Right - 2 * radius, bounds.Bottom - 2 * radius, bounds.Right, bounds.Bottom), 0, 90, false);
+        path.LineTo(bounds.Left + radius, bounds.Bottom);
+        path.ArcTo(new SKRect(bounds.Left, bounds.Bottom - 2 * radius, bounds.Left + 2 * radius, bounds.Bottom), 90, 90, false);
+        path.LineTo(bounds.Left, bounds.Top + radius);
+        path.ArcTo(new SKRect(bounds.Left, bounds.Top, bounds.Left + 2 * radius, bounds.Top + 2 * radius), 180, 90, false);
+        path.Close();
+        return path;
+    }
+
+    private static void DrawMonthSeparators(SKCanvas canvas, IReadOnlyList<MonthCell> months, WallpaperPalette palette, float cellSize)
+    {
+        using var separator = new SKPaint
+        {
+            Color = palette.MutedText.WithAlpha(45),
+            StrokeWidth = Math.Max(1f, cellSize * 0.035f),
+            IsAntialias = true
+        };
+        foreach (var month in months)
+        {
+            if (month.Month % 6 != 0)
+            {
+                var x = month.Bounds.Right + cellSize * 0.36f;
+                canvas.DrawLine(x, month.Bounds.Top, x, month.Bounds.Bottom, separator);
+            }
+        }
     }
 
     private static void DrawDayGrid(SKCanvas canvas, IReadOnlyList<DayCell> days, int currentDay, WallpaperPalette palette)

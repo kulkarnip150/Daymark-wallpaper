@@ -129,7 +129,7 @@ internal sealed class WallpaperCache(string directory)
         WriteIndented = true,
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase
     };
-    private const int MetadataVersion = 2;
+    private const int MetadataVersion = 4;
     private const string LayoutName = "Grid";
 
     public string WallpaperPath => Path.Combine(directory, "current-wallpaper.png");

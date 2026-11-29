@@ -57,11 +57,18 @@ jobs:
           }
           Write-Host "Published $($executable.Name): $($executable.Length) bytes"
 
+      - name: Validate native refresh task registration
+        run: |
+          Copy-Item Install-RefreshTask.ps1 artifacts/win-x64/
+          ./Daymark-wallpaper.Tests/RefreshTaskTests.ps1 -ExecutablePath artifacts/win-x64/Daymark-wallpaper.exe
+
       - name: Upload Windows executable
         uses: actions/upload-artifact@v4
         with:
           name: Daymark-wallpaper-win-x64
-          path: artifacts/win-x64/Daymark-wallpaper.exe
+          path: |
+            artifacts/win-x64/Daymark-wallpaper.exe
+            artifacts/win-x64/Install-RefreshTask.ps1
           if-no-files-found: error
           retention-days: 14
 
