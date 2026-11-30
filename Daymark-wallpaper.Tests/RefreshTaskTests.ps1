@@ -20,6 +20,17 @@ function Assert-Equal($Actual, $Expected) {
     }
 }
 
+function Assert-UserSid($UserId, $ExpectedSid) {
+    $actualSid = if ($UserId -match '^S-\d(-\d+)+$') {
+        $UserId
+    }
+    else {
+        $account = [System.Security.Principal.NTAccount]::new($UserId)
+        $account.Translate([System.Security.Principal.SecurityIdentifier]).Value
+    }
+    Assert-Equal $actualSid $ExpectedSid
+}
+
 try {
     New-Item -ItemType Directory -Path $directory | Out-Null
     Copy-Item -LiteralPath $ExecutablePath -Destination $testExecutable
@@ -31,8 +42,8 @@ try {
     if ($boundary -le [DateTime]::Now) {
         throw 'The first midnight trigger must be in the future to avoid running during installation.'
     }
-    Assert-Equal $task.Task.Triggers.LogonTrigger.UserId $sid
-    Assert-Equal $task.Task.Principals.Principal.UserId $sid
+    Assert-UserSid $task.Task.Triggers.LogonTrigger.UserId $sid
+    Assert-UserSid $task.Task.Principals.Principal.UserId $sid
     Assert-Equal $task.Task.Principals.Principal.LogonType 'InteractiveToken'
     Assert-Equal $task.Task.Principals.Principal.RunLevel 'LeastPrivilege'
     Assert-Equal $task.Task.Settings.StartWhenAvailable 'true'

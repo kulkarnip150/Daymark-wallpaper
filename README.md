@@ -11,19 +11,11 @@ progresses. Daily background and accent colors avoid green hues.
 
 ## Get the app
 
-Download and extract the latest **Daymark-wallpaper-win-x64** artifact from a
-successful run of the repository's manually started **Windows build** workflow:
-
-1. Open the repository's **Actions** tab and select **Windows build**.
-2. Select **Run workflow** and choose a branch.
-3. When the run finishes, download **Daymark-wallpaper-win-x64** from its
-   **Artifacts** section and extract the ZIP.
-
-The workflow file must be on the repository's default branch for manual runs to
-be available. Builds do not run automatically. The artifact includes the app and the
-optional refresh-task script. Artifacts are available for 14 days; save the
-extracted files somewhere permanent, such as
-`%LOCALAPPDATA%\Programs\Daymark-wallpaper`.
+Download `Daymark-wallpaper-win-x64.zip` from the repository's
+[Releases](https://github.com/kulkarnip150/Daymark-wallpaper/releases) page and
+extract it somewhere permanent, such as
+`%LOCALAPPDATA%\Programs\Daymark-wallpaper`. The ZIP contains the app and the
+optional refresh-task script.
 
 The published app includes its .NET runtime and Windows graphics components, so
 you do not need to install .NET to use it.
@@ -135,6 +127,16 @@ dotnet publish .\Daymark-wallpaper\Daymark-wallpaper.csproj `
   -c Release -r win-x64 --self-contained true
 ```
 
-The manually triggered GitHub Actions workflow runs the tests, publishes the
-Windows app, and makes it available as a downloadable artifact. It does not
-create a GitHub Release.
+## Publish a release
+
+Releases are created only when you start the **Windows build** workflow:
+
+1. Open the repository's **Actions** tab and select **Windows build**.
+2. Select **Run workflow**. Optionally enter a release tag such as `v1.2.0`;
+   if left empty, the tag is `vYYYY.MM.DD.RUN` (UTC date and run number).
+3. The workflow runs the tests, publishes the Windows app, checks the refresh
+   task, and then creates a GitHub Release with `Daymark-wallpaper-win-x64.zip`.
+
+If any step fails, no release is created. A tag that already exists is rejected
+before the build starts. The same files are also kept as a run artifact for 14
+days.

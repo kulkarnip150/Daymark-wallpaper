@@ -154,14 +154,15 @@ internal sealed class WallpaperCache(string directory)
                 return false;
             }
 
-            using var bitmap = SKBitmap.Decode(WallpaperPath);
-            if (bitmap is null)
+            // Reading only the header avoids decoding the full image on every cached refresh.
+            using var codec = SKCodec.Create(WallpaperPath);
+            if (codec is null || codec.EncodedFormat != SKEncodedImageFormat.Png)
             {
                 AppLogger.LogInfo(LogPath, "Cached wallpaper is not a valid PNG. Regenerating.");
                 return false;
             }
 
-            return bitmap.Width == width && bitmap.Height == height;
+            return codec.Info.Width == width && codec.Info.Height == height;
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException)
         {

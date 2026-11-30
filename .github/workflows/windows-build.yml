@@ -2,13 +2,18 @@ name: Windows build
 
 on:
   workflow_dispatch:
+    inputs:
+      version:
+        description: "Release tag, for example v1.2.0 (leave empty for vYYYY.MM.DD.RUN)"
+        required: false
+        default: ""
 
 permissions:
   contents: read
 
 concurrency:
   group: windows-build-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   build:
@@ -18,10 +23,35 @@ jobs:
     env:
       DOTNET_CLI_TELEMETRY_OPTOUT: "1"
       DOTNET_NOLOGO: "1"
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
     defaults:
       run:
         shell: pwsh
     steps:
+      - name: Choose release tag
+        id: tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQUESTED_VERSION: ${{ inputs.version }}
+        run: |
+          $tag = "$env:REQUESTED_VERSION".Trim()
+          if (-not $tag) {
+            $tag = "v$([DateTime]::UtcNow.ToString('yyyy.MM.dd')).$env:GITHUB_RUN_NUMBER"
+          }
+          if ($tag -notmatch '^[A-Za-z0-9][A-Za-z0-9._-]*$' -or $tag -match '\.\.|\.$|\.lock$') {
+            throw "Invalid release tag '$tag'. Use letters, digits, '.', '_' or '-'."
+          }
+          $refs = gh api "repos/$env:GITHUB_REPOSITORY/git/matching-refs/tags/$tag" --jq '.[].ref'
+          if ($LASTEXITCODE -ne 0) {
+            throw "Could not check whether tag '$tag' exists."
+          }
+          if (@($refs) -contains "refs/tags/$tag") {
+            throw "Tag '$tag' already exists. Choose a new release tag."
+          }
+          "tag=$tag" >> $env:GITHUB_OUTPUT
+          Write-Host "Release tag: $tag"
+
       - name: Check out source
         uses: actions/checkout@v4
         with:
@@ -80,3 +110,32 @@ jobs:
           path: artifacts/test-results/*.trx
           if-no-files-found: warn
           retention-days: 14
+
+  release:
+    name: Publish GitHub Release
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Download Windows executable
+        uses: actions/download-artifact@v4
+        with:
+          name: Daymark-wallpaper-win-x64
+          path: package
+
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.build.outputs.tag }}
+        run: |
+          set -euo pipefail
+          test -s package/Daymark-wallpaper.exe
+          test -s package/Install-RefreshTask.ps1
+          (cd package && zip -9 ../Daymark-wallpaper-win-x64.zip Daymark-wallpaper.exe Install-RefreshTask.ps1)
+          gh release create "$TAG" Daymark-wallpaper-win-x64.zip \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "Daymark Wallpaper $TAG" \
+            --generate-notes
