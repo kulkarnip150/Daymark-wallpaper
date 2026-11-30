@@ -45,7 +45,12 @@ try {
     Assert-UserSid $task.Task.Triggers.LogonTrigger.UserId $sid
     Assert-UserSid $task.Task.Principals.Principal.UserId $sid
     Assert-Equal $task.Task.Principals.Principal.LogonType 'InteractiveToken'
-    Assert-Equal $task.Task.Principals.Principal.RunLevel 'LeastPrivilege'
+    $runLevel = $task.Task.Principals.Principal.RunLevel
+    if ([string]::IsNullOrWhiteSpace($runLevel)) {
+        # Task Scheduler may omit the default least-privilege value on export.
+        $runLevel = 'LeastPrivilege'
+    }
+    Assert-Equal $runLevel 'LeastPrivilege'
     Assert-Equal $task.Task.Settings.StartWhenAvailable 'true'
     Assert-Equal $task.Task.Settings.WakeToRun 'false'
     Assert-Equal $task.Task.Settings.DisallowStartIfOnBatteries 'false'
