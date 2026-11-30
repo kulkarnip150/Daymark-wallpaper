@@ -31,6 +31,26 @@ function Assert-UserSid($UserId, $ExpectedSid) {
     Assert-Equal $actualSid $ExpectedSid
 }
 
+function Assert-TaskBoolean($Actual, [bool] $Expected, [bool] $Default) {
+    $value = [string] $Actual
+    if ([string]::IsNullOrWhiteSpace($value)) {
+        $actualValue = $Default
+    }
+    elseif ($value -ceq 'true') {
+        $actualValue = $true
+    }
+    elseif ($value -ceq 'false') {
+        $actualValue = $false
+    }
+    else {
+        throw "Expected a Boolean task setting, got '$value'."
+    }
+
+    if ($actualValue -ne $Expected) {
+        throw "Expected task setting '$Expected', got '$actualValue'."
+    }
+}
+
 try {
     New-Item -ItemType Directory -Path $directory | Out-Null
     Copy-Item -LiteralPath $ExecutablePath -Destination $testExecutable
@@ -51,11 +71,11 @@ try {
         $runLevel = 'LeastPrivilege'
     }
     Assert-Equal $runLevel 'LeastPrivilege'
-    Assert-Equal $task.Task.Settings.StartWhenAvailable 'true'
-    Assert-Equal $task.Task.Settings.WakeToRun 'false'
-    Assert-Equal $task.Task.Settings.DisallowStartIfOnBatteries 'false'
-    Assert-Equal $task.Task.Settings.StopIfGoingOnBatteries 'false'
-    Assert-Equal $task.Task.Settings.RunOnlyIfNetworkAvailable 'false'
+    Assert-TaskBoolean $task.Task.Settings.StartWhenAvailable $true $false
+    Assert-TaskBoolean $task.Task.Settings.WakeToRun $false $false
+    Assert-TaskBoolean $task.Task.Settings.DisallowStartIfOnBatteries $false $true
+    Assert-TaskBoolean $task.Task.Settings.StopIfGoingOnBatteries $false $true
+    Assert-TaskBoolean $task.Task.Settings.RunOnlyIfNetworkAvailable $false $false
     Assert-Equal $task.Task.Settings.MultipleInstancesPolicy 'IgnoreNew'
     Assert-Equal $task.Task.Settings.ExecutionTimeLimit 'PT5M'
     Assert-Equal $task.Task.Settings.RestartOnFailure.Interval 'PT1M'
